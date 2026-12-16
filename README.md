@@ -11,26 +11,70 @@ The action only calls the public Edgegap API and has no dependencies.
 ## Usage
 
 ```yaml
+- uses: edgegap/deploy-action/login@v0          # short-lived registry login from your API token
+  with:
+    api-token: ${{ secrets.EDGEGAP_API_TOKEN }}
+
+# ... docker build and push to registry.edgegap.com/<project>/<image>:<tag> ...
+
 - uses: edgegap/deploy-action@v0
   with:
     api-token: ${{ secrets.EDGEGAP_API_TOKEN }}
     application: my-game
     tag: ${{ steps.image.outputs.tag }}           # the tag you just pushed
-    registry-username: ${{ secrets.EDGEGAP_REGISTRY_USERNAME }}
-    registry-token: ${{ secrets.EDGEGAP_REGISTRY_TOKEN }}
     smoke-test: true
     promote-version: prod
 ```
+
+One secret, `EDGEGAP_API_TOKEN`, is all it needs. The `login` step asks the Edgegap API for push credentials that expire after 24 hours, runs `docker login`, and deletes the credentials when the job ends. Versions for images in `registry.edgegap.com` use the `Edgegap` registry profile, so no registry login is stored on them.
 
 [`examples/deploy.yml`](examples/deploy.yml) is a complete workflow. It builds the server image, pushes it to the Edgegap registry, then creates, smoke-tests and promotes the version.
 
 `@v0` moves to each new 0.x release. Because this action receives your Edgegap API token, you may prefer to review changes before they run. Pin a release (`edgegap/deploy-action@v0.1.0`) or, as GitHub recommends for third-party actions, a full commit SHA. Dependabot keeps either up to date.
 
+### Set up with the API
+
+The action needs one existing version to copy settings from. Create the application and that first version with the API (every step below uses `EDGEGAP_API_TOKEN`; the value starts with `token `):
+
+```sh
+H="Authorization: $EDGEGAP_API_TOKEN"; J="Content-Type: application/json"
+
+# 1. The registry project (idempotent): returns registry_host and project
+curl -s -X POST https://api.edgegap.com/v3/container-registry -H "$H"
+
+# 2. Short-lived push credentials, then docker login, build, push
+CRED=$(curl -s -X POST https://api.edgegap.com/v3/container-registry/short-lived-credentials -H "$H" -H "$J" -d '{"label":"local"}')
+echo "$CRED" | jq -r .secret | docker login registry.edgegap.com -u "$(echo "$CRED" | jq -r .username)" --password-stdin
+docker build --platform linux/amd64 -t registry.edgegap.com/<project>/my-game:20261216-1200 . && docker push registry.edgegap.com/<project>/my-game:20261216-1200
+
+# 3. Delete the credentials once pushed
+curl -s -X DELETE "https://api.edgegap.com/v3/container-registry/short-lived-credentials/$(echo "$CRED" | jq -r .id)" -H "$H"
+
+# 4. The application and its first version (registry_profile Edgegap: no stored login)
+curl -s -X POST https://api.edgegap.com/v1/app -H "$H" -H "$J" -d '{"name":"my-game","image":"","is_active":true}'
+curl -s -X POST https://api.edgegap.com/v1/app/my-game/version -H "$H" -H "$J" -d '{
+  "name":"prod","docker_repository":"registry.edgegap.com","docker_image":"<project>/my-game","docker_tag":"20261216-1200",
+  "registry_profile":"Edgegap","req_cpu":256,"req_memory":512,"req_video":0,"max_duration":30,
+  "ports":[{"name":"gameport","port":7777,"protocol":"UDP","to_check":true,"tls_upgrade":false}],"envs":[]}'
+```
+
+Deploy it once to check it boots; the dashboard offers the same steps as an alternative.
+
 ### Before the first run
 
-- **One version must exist.** Create the first version in the dashboard, or with the Edgegap plugin or MCP, and deploy it once by hand. The action copies its settings into every new version. Pick the source with `base-version`; without it, the action uses the application's newest version.
-- **Registry login.** Edgegap never returns a version's registry login through the API, so the action can't copy it. Pass `registry-username` and `registry-token` whenever the image is private. Edgegap's own registry is always private. For `registry.edgegap.com`, copy the username and token from the dashboard's **Container Registry** page into repository secrets. The same login works for `docker login` in the build step.
+- **One version must exist.** Create it as shown above, with the Edgegap plugin, or with the MCP. The action copies its settings into every new version. Pick the source with `base-version`; without it, the action uses the application's newest version.
+- **Registry login.** For `registry.edgegap.com`, nothing to configure: add the `login` step before your push. For another private registry, pass `registry-username` and `registry-token` (Edgegap never returns a version's registry login, so the action can't copy it). Existing workflows that pass `registry-username` and `registry-token` for the Edgegap registry keep working.
 - **Secret env vars.** For the same reason, a secret env var on the base version must come from `version-secrets`. If one is missing, the action fails before creating anything rather than storing a placeholder.
+
+### The `login` action
+
+| Input | Default | Description |
+|---|---|---|
+| `api-token` | required | Edgegap API token. |
+| `label` | repository and run id | Label shown for the credentials. |
+| `api-url`, `allow-custom-api-url` | as for the main action | |
+
+Outputs: `registry` (`registry.edgegap.com`), `project`, and `image-prefix` (`registry.edgegap.com/<project>`), so a workflow can name its image without hard-coding the project.
 
 ## Inputs
 
@@ -42,7 +86,7 @@ The action only calls the public Edgegap API and has no dependencies.
 | `image` | base version's image | Image reference without the tag, starting with the registry host, e.g. `registry.edgegap.com/my-project/my-game`. |
 | `base-version` | newest version | Version whose settings are copied. |
 | `version` | UTC time, `YYYYMMDD-HHMM` | Name of the version to create. If it already exists with the same image, the action reuses it, so re-running a job is safe. If it exists with a different image, the action fails. |
-| `registry-username`, `registry-token` | | Registry login for the image. Required for private images. |
+| `registry-username`, `registry-token` | | Stored registry login for the new version. Only for private registries other than `registry.edgegap.com`. |
 | `version-secrets` | | Secret env vars for the new version, one `KEY=VALUE` per line. Masked in the log. |
 | `verify-image` | `true` | Have Edgegap check it can pull the image before creating the version. |
 | `smoke-test` | `false` | Deploy the version, check it stays up, then stop it. |

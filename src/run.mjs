@@ -10,6 +10,8 @@ const SUMMARY_LOG_LINES = 50;
 const FAILED = ["ERROR", "TERMINATED", "TERMINATING"];
 
 // Version fields POST /v1/app/{app}/version accepts, copied from the base version.
+export const EDGEGAP_REGISTRY = "registry.edgegap.com";
+
 const COPIED_FIELDS = [
   "req_cpu",
   "req_memory",
@@ -118,6 +120,8 @@ export function versionBody(base, { name, repository, image, tag, registry, veri
   if (registry.username) {
     body.private_username = registry.username;
     body.private_token = registry.token;
+  } else if (registry.profile) {
+    body.registry_profile = registry.profile;
   }
   return body;
 }
@@ -190,15 +194,20 @@ async function steps(inputs, deps) {
     ? parseImage(inputs.image)
     : { repository: base.docker_repository, image: base.docker_image };
   // Like secret env vars, the API only returns a placeholder for the registry login.
-  const registry = inputs.registryUsername ? { username: inputs.registryUsername, token: inputs.registryToken } : {};
-  if (!registry.username && base.private_username && repository === base.docker_repository) {
+  // Images in the Edgegap registry need no stored login: the version uses the "Edgegap" registry profile.
+  const registry = inputs.registryUsername
+    ? { username: inputs.registryUsername, token: inputs.registryToken }
+    : repository === EDGEGAP_REGISTRY
+      ? { profile: "Edgegap" }
+      : {};
+  if (registry.profile) core.info(`${repository} is the Edgegap registry: the version pulls with the "Edgegap" registry profile, no stored login.`);
+  if (!registry.username && !registry.profile && base.private_username && repository === base.docker_repository) {
     throw new ActionFailure(
       `Version ${base.name} pulls from ${repository} with a registry login, which Edgegap never returns. ` +
-        "Set registry-username and registry-token from your repository secrets (for registry.edgegap.com: " +
-        "dashboard > Container Registry).",
+        "Set registry-username and registry-token from your repository secrets.",
     );
   }
-  if (!registry.username) core.info(`No registry login: ${repository} must allow anonymous pulls.`);
+  if (!registry.username && !registry.profile) core.info(`No registry login: ${repository} must allow anonymous pulls.`);
   const target = { docker_repository: repository, docker_image: image, docker_tag: tag };
   report.image = imageRef(target);
   core.setOutput("image", report.image);
@@ -228,7 +237,7 @@ async function steps(inputs, deps) {
   if (inputs.promoteVersion) {
     const patch = registry.username
       ? { ...target, private_username: registry.username, private_token: registry.token }
-      : { ...target };
+      : { ...target }; // the version keeps its own registry setting (PATCH has no registry_profile)
     await client.updateVersion(application, inputs.promoteVersion, patch);
     report.promoted = inputs.promoteVersion;
     core.info(`Promoted: version ${inputs.promoteVersion} now runs ${report.image}.`);
