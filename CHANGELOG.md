@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- New `edgegap/deploy-action/login` step: short-lived registry credentials from the API token (`/v3/container-registry/short-lived-credentials`), `docker login`, deleted when the job ends. Now the documented default.
+- Versions for images in `registry.edgegap.com` are created with `registry_profile: "Edgegap"`; `registry-username` and `registry-token` are only needed for other private registries, and still work.
+- README: "Set up with the API" replaces the dashboard steps.
+
 ## 0.1.0
 
 First release.

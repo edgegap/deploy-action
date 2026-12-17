@@ -1,0 +1,33 @@
+name: Edgegap Registry Login
+description: Log docker in to the Edgegap container registry with short-lived credentials issued from your API token. The credentials are deleted when the job ends.
+author: Edgegap
+branding:
+  icon: lock
+  color: blue
+
+inputs:
+  api-token:
+    description: Edgegap API token, with or without the "token " prefix. Store it as a repository secret.
+    required: true
+  api-url:
+    description: Edgegap API origin. Must be https and an *.edgegap.com host, unless allow-custom-api-url is true.
+    default: https://api.edgegap.com
+  allow-custom-api-url:
+    description: Allow an api-url outside *.edgegap.com. The API token is sent to that host.
+    default: "false"
+  label:
+    description: Label of the credentials, shown in the dashboard. Defaults to the repository and run id.
+    default: ""
+
+outputs:
+  registry:
+    description: The registry host, registry.edgegap.com.
+  project:
+    description: Your organization's registry project.
+  image-prefix:
+    description: registry host and project, for example registry.edgegap.com/my-project. Add /<image> for the image name.
+
+runs:
+  using: node24
+  main: ../src/login.mjs
+  post: ../src/login-post.mjs

@@ -31,7 +31,7 @@ inputs:
     description: Name of the version to create. Defaults to the UTC time, YYYYMMDD-HHMM.
     default: ""
   registry-username:
-    description: Registry username for pulling the image. Required when the image is private (registry.edgegap.com always is), because Edgegap never returns a version's registry login, so it cannot be copied. For registry.edgegap.com, copy it from the dashboard's Container Registry page.
+    description: Optional. A stored registry login for the new version, with registry-token. Not needed for images in registry.edgegap.com, which use the Edgegap registry profile. Use it for another private registry.
     default: ""
   registry-token:
     description: Registry token or password for the new version, with registry-username.

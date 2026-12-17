@@ -166,15 +166,31 @@ test("creates a timestamped version from the newest version", async () => {
   assert.equal(client.calls.deployed.length, 0);
 });
 
-test("a registry login is required, never copied", async () => {
+test("Edgegap registry images use the registry profile; other private images need a login", async () => {
   const client = fakeClient();
-  await assert.rejects(run({ ...INPUTS, registryUsername: "", registryToken: "" }, deps(client)), /registry login, which Edgegap never returns/);
-  assert.equal(client.calls.created.length, 0);
-  await run({ ...INPUTS, registryUsername: "", registryToken: "", image: "ghcr.io/me/game" }, deps(client));
-  const body = client.calls.created[0];
+  await run({ ...INPUTS, registryUsername: "", registryToken: "" }, deps(client));
+  const edgegap = client.calls.created[0];
+  assert.equal(edgegap.registry_profile, "Edgegap");
+  assert.equal(edgegap.private_username, undefined);
+  assert.equal(edgegap.private_token, undefined);
+  await run({ ...INPUTS, registryUsername: "", registryToken: "", image: "ghcr.io/me/game", version: "other" }, deps(client));
+  const body = client.calls.created[1];
   assert.equal(body.docker_repository, "ghcr.io");
+  assert.equal(body.registry_profile, undefined);
   assert.equal(body.private_username, undefined);
-  assert.equal(body.private_token, undefined);
+  const ghcrBase = { ...BASE, name: "ghcr", docker_repository: "ghcr.io", docker_image: "me/game" };
+  await assert.rejects(
+    run({ ...INPUTS, registryUsername: "", registryToken: "", baseVersion: "ghcr", image: "ghcr.io/me/game", version: "third" }, deps(fakeClient({ versions: [ghcrBase] }))),
+    /never returns/,
+  );
+});
+
+test("a stored login still works for the Edgegap registry", async () => {
+  const client = fakeClient();
+  await run(INPUTS, deps(client));
+  const body = client.calls.created[0];
+  assert.equal(body.private_username, "robot");
+  assert.equal(body.registry_profile, undefined);
 });
 
 test("reuses an existing version with the same image, refuses a different one", async () => {
@@ -311,4 +327,12 @@ test("Websocket ports are sent as WS", () => {
 
 test("promote-version cannot be the new version", async () => {
   await assert.rejects(run({ ...INPUTS, version: "prod", promoteVersion: "prod" }, deps(fakeClient())), /another version/);
+});
+
+test("promoting with the registry profile patches only the image", async () => {
+  const prod = { ...BASE, name: "prod" };
+  const client = fakeClient({ versions: [BASE, prod] });
+  await run({ ...INPUTS, registryUsername: "", registryToken: "", promoteVersion: "prod" }, deps(client));
+  assert.equal(client.calls.patched[0].body.registry_profile, undefined);
+  assert.equal(client.calls.patched[0].body.private_username, undefined);
 });

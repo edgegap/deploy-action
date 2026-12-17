@@ -90,6 +90,25 @@ export function createClient({ origin, token, fetch = globalThis.fetch, userAgen
       return versions;
     },
 
+    // { registry_host, project }; creates the organization's registry when it has none (idempotent).
+    async ensureRegistry() {
+      const response = await request("registry", "POST", "/v3/container-registry", { expect: [200, 201] });
+      return response.json();
+    },
+
+    // { id, username, secret }: a push login that expires after 24 hours.
+    async issueCredentials(label) {
+      const response = await request("issue-credentials", "POST", "/v3/container-registry/short-lived-credentials", {
+        body: { label },
+        expect: [200, 201],
+      });
+      return response.json();
+    },
+
+    async deleteCredentials(id) {
+      await request("delete-credentials", "DELETE", `/v3/container-registry/short-lived-credentials/${seg(id)}`, { expect: [200, 202, 204, 404] });
+    },
+
     async createVersion(app, body) {
       const response = await request("create-version", "POST", `/v1/app/${seg(app)}/version`, { body });
       return (await response.json()).version;
